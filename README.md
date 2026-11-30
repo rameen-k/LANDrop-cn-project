@@ -1,2 +1,2 @@
-# sem3-cn-project
+# LANDrop-cn-project
 Third Semester Computer Networking project.
