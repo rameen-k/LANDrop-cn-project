@@ -230,3 +230,5 @@ cookies.txt
 # Phase 2 Vue / Node frontend
 node_modules/
 dist/
+
+.vscode/
