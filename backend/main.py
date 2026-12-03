@@ -6,11 +6,10 @@ HOW IT WORKS:
 1. It loads SERVER_IP from backend/.env and stops if it is missing.
 2. On startup, it creates all PostgreSQL tables and seeds the first admin account.
 3. It sets up CORS so our Phase 2 Vue frontend can send cookies to FastAPI.
-4. It converts FastAPI's default 422 validation errors into 400 Bad Request
-   so every error response has the exact same JSON structure.
-5. It provides GET /api/v1/whoami, which checks if a request came from this
-   machine ("local") or another PC ("remote")—even when Nginx forwards requests
-   from 127.0.0.1 in Phase 2.
+4. It converts validation errors (422 -> 400), HTTP errors (401/403/404), and
+   server crashes (500) into one consistent JSON format:
+   {"success": false, "data": null, "error": "..."}
+5. It provides GET /api/v1/whoami to tell if the client is "local" or "remote".
 """
 
 import os
@@ -50,15 +49,23 @@ app.add_middleware(
 )
 
 
-# Turn FastAPI's default 422 input errors into 400 with one consistent JSON format
+# Turn FastAPI's default 422 input errors into 400 with our standard JSON envelope
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, exc: RequestValidationError):
+    error_message = "invalid input"
+    errors = exc.errors()
+    if len(errors) > 0:
+        first = errors[0]
+        field = str(first["loc"][-1]) if first.get("loc") else "field"
+        msg = first.get("msg", "invalid value")
+        error_message = f"{field}: {msg}"
+
     return JSONResponse(
         status_code=400,
         content={
             "success": False,
-            "message": "Invalid input data.",
-            "errors": exc.errors(),
+            "data": None,
+            "error": error_message,
         },
     )
 
@@ -69,7 +76,20 @@ async def http_error_handler(request: Request, exc: HTTPException):
         status_code=exc.status_code,
         content={
             "success": False,
-            "message": exc.detail,
+            "data": None,
+            "error": str(exc.detail),
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def server_error_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=500,
+        content={
+            "success": False,
+            "data": None,
+            "error": "server error",
         },
     )
 
@@ -145,10 +165,10 @@ def whoami(request: Request):
 
     return {
         "success": True,
-        "message": "Client origin identified.",
         "data": {
             "client_ip": client_ip,
             "server_ip": SERVER_IP,
             "status": origin_status,
         },
+        "error": None,
     }

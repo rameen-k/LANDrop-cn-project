@@ -12,7 +12,8 @@ HOW IT WORKS:
 2. Passwords are scrambled with bcrypt before saving to PostgreSQL.
 3. On login, it creates a JWT valid for 20 minutes and attaches it to the
    HTTP response using Set-Cookie with httponly=True and samesite="strict".
-4. Protected routes call get_current_user() to read and verify that cookie.
+4. Every response uses the project's standard JSON format:
+   {"success": true/false, "data": ..., "error": ...}
 """
 
 import os
@@ -65,7 +66,7 @@ class ChangePasswordRequest(BaseModel):
 def hash_password(plain_password: str) -> str:
     pw_bytes = plain_password.encode("utf-8")
     if len(pw_bytes) > 72:
-        raise HTTPException(status_code=400, detail="Password must be 72 bytes or less.")
+        raise HTTPException(status_code=400, detail="password must be 72 bytes or less")
     hashed = bcrypt.hashpw(pw_bytes, bcrypt.gensalt())
     return hashed.decode("utf-8")
 
@@ -118,7 +119,7 @@ def get_current_user(
     if not access_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not logged in. Cookie is missing.",
+            detail="not logged in",
         )
 
     try:
@@ -127,14 +128,14 @@ def get_current_user(
     except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired session token.",
+            detail="invalid or expired token",
         )
 
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found.",
+            detail="user not found",
         )
     return user
 
@@ -143,7 +144,7 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
     if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access only.",
+            detail="admins only",
         )
     return current_user
 
@@ -153,7 +154,7 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
 def register(body: RegisterRequest, db: Session = Depends(get_db)):
     existing = db.query(User).filter(User.email == body.email).first()
     if existing:
-        raise HTTPException(status_code=400, detail="Email is already registered.")
+        raise HTTPException(status_code=400, detail="email is already registered")
 
     # Always create a normal "user" account (never allow self-registering as admin)
     new_user = User(
@@ -167,8 +168,8 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)):
 
     return {
         "success": True,
-        "message": "User registered successfully.",
         "data": {"id": new_user.id, "email": new_user.email, "role": new_user.role},
+        "error": None,
     }
 
 
@@ -178,7 +179,7 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_db))
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Wrong email or password.",
+            detail="wrong email or password",
         )
 
     token = create_access_token(user)
@@ -194,8 +195,8 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_db))
 
     return {
         "success": True,
-        "message": "Logged in successfully.",
         "data": {"id": user.id, "email": user.email, "role": user.role},
+        "error": None,
     }
 
 
@@ -208,7 +209,7 @@ def logout(response: Response):
         samesite="strict",
         path="/",
     )
-    return {"success": True, "message": "Logged out successfully.", "data": None}
+    return {"success": True, "data": None, "error": None}
 
 
 @router.post("/change-password", status_code=status.HTTP_200_OK)
@@ -218,17 +219,17 @@ def change_password(
     db: Session = Depends(get_db),
 ):
     if not verify_password(body.old_password, current_user.password_hash):
-        raise HTTPException(status_code=400, detail="Old password is incorrect.")
+        raise HTTPException(status_code=400, detail="old password is incorrect")
 
     current_user.password_hash = hash_password(body.new_password)
     db.commit()
-    return {"success": True, "message": "Password changed successfully.", "data": None}
+    return {"success": True, "data": None, "error": None}
 
 
 @router.get("/me", status_code=status.HTTP_200_OK)
 def get_me(current_user: User = Depends(get_current_user)):
     return {
         "success": True,
-        "message": "Authenticated user.",
         "data": {"id": current_user.id, "email": current_user.email, "role": current_user.role},
+        "error": None,
     }

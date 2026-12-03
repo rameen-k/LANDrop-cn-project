@@ -1,0 +1,199 @@
+================================================================================
+
+LANDROP CN PROJECT - SIMPLE DIRECTION, VISION & ROADMAP
+
+================================================================================
+
+
+
+1. OUR CORE VISION (WHAT ACTUALLY MATTERS)
+
+--------------------------------------------------------------------------------
+
+This is a Computer Networking project, not a software engineering competition.
+
+Our main goal is NOT to write fancy, complicated code. Our main goal is to prove
+
+and explain how different layers talk to each other over a network:
+
+
+
+  [Browser / Vue Frontend]  --->  [Nginx]  --->  [FastAPI Backend]  --->  [PostgreSQL]
+
+        (HTTP/Cookies)          (Reverse Proxy)     (REST API + JWT)      (127.0.0.1:5432)
+
+
+
+RULE OF SIMPLICITY:
+
+- Never add heavy logic if a simple if/else or loop works.
+
+- Never build extra features that the PDF does not ask for.
+
+- Keep every response in one simple JSON shape:
+
+  {"success": true/false, "data": ..., "error": ...}
+
+- Every file must be easy enough that both partners can read it line-by-line
+
+  and explain it to the TA without getting confused.
+
+
+
+
+
+2. HOW EVERYTHING CONNECTS (THE BIG PICTURE IN SIMPLE WORDS)
+
+--------------------------------------------------------------------------------
+
+- No Internet Needed: Both laptops connect to the same Wi-Fi or mobile hotspot.
+
+  That hotspot gives each laptop a local IP (like 192.168.1.3).
+
+- 127.0.0.1 vs 0.0.0.0:
+
+  * 127.0.0.1 (Loopback) means "only programs on THIS laptop can talk to me."
+
+    We lock PostgreSQL to 127.0.0.1:5432 so nobody outside can touch the database.
+
+  * 0.0.0.0 means "listen on all network cards (including Wi-Fi)."
+
+    We run our socket server (port 9000) and FastAPI (port 8000) on 0.0.0.0 so
+
+    the partner's laptop can reach them over Wi-Fi.
+
+- How Frontend Talks to Backend (Phase 2):
+
+  * The Vue website NEVER talks to PostgreSQL directly.
+
+  * Vue sends normal HTTP requests (fetch) to FastAPI.
+
+  * When you log in, FastAPI puts a signed JWT inside an HttpOnly cookie.
+
+  * The browser automatically sends that cookie on every request when Vue uses
+
+    credentials: "include". JavaScript cannot read the cookie (safe from XSS).
+
+  * In production, Nginx sits in front on one port, serves the Vue files, and
+
+    forwards /api/ requests to FastAPI on port 8000.
+
+
+
+
+
+3. WHAT IS ALREADY DONE (MEMBER A)
+
+--------------------------------------------------------------------------------
+
+[DONE] Git Repository & Secret Safety:
+
+       - Shared repo created with backend/, frontend/, and sockets/ folders.
+
+       - .gitignore blocks .env, venv/, cookies.txt, and .vscode/ from GitHub.
+
+       - backend/.env.example is committed with fake values as a guide.
+
+       - Code stops immediately on startup if .env secrets are missing.
+
+
+
+[DONE] Raw TCP Sockets (sockets/server.py & sockets/client.py):
+
+       - Simple TCP server on port 9000 that prints client IP:port and replies
+
+         "LOCAL" (if client IP is on this laptop) or "REMOTE" (if from partner).
+
+       - Client pauses so we can capture the active TCP 4-tuple using ss -tnp.
+
+
+
+[DONE] Database Setup & User Model (backend/database.py & backend/models.py):
+
+       - Connects FastAPI to PostgreSQL 16 using SQLAlchemy ORM (no raw SQL).
+
+       - Defines the "users" table (id, email, password_hash, role, created_at).
+
+
+
+[DONE] FastAPI Gateway & Whoami (backend/main.py):
+
+       - Runs on port 8000 with CORS enabled for Phase 2 Vue (port 5173).
+
+       - Converts FastAPI's default 422 errors into 400 Bad Request.
+
+       - GET /api/v1/whoami checks if the caller is "local" or "remote" (and
+
+         supports X-Forwarded-For so it keeps working behind Nginx in Phase 2).
+
+
+
+[DONE] Cookie Auth & Admin Seed (backend/auth.py & backend/seed_admin.py):
+
+       - POST /api/v1/auth/register (always creates role="user", never "admin").
+
+       - POST /api/v1/auth/login (checks bcrypt hash, sets HttpOnly JWT cookie).
+
+       - POST /api/v1/auth/logout, POST /api/v1/auth/change-password, GET /auth/me.
+
+       - Reusable guards: get_current_user() -> 401 if not logged in,
+
+         require_admin() -> 403 if logged in as normal user.
+
+       - seed_admin.py creates the first admin account from .env variables.
+
+
+
+
+
+4. WHAT STILL NEEDS TO BE DONE
+
+--------------------------------------------------------------------------------
+
+STEP A: Finish Partner B's Backend Pieces (Keep them super simple!)
+
+  [ ] Install PostgreSQL 16 on the host laptop listening ONLY on 127.0.0.1:5432.
+
+  [ ] Add a simple Record table in backend/models.py (id, name, encrypted_phone,
+
+      user_id) and encrypt/decrypt phone numbers with Fernet.
+
+  [ ] Add GET /api/v1/health (returns hostname, ip from .env, database: true/false).
+
+  [ ] Add /api/v1/records routes (GET list, POST create -> 201, PATCH update -> 200,
+
+      DELETE -> 200, 404 if missing) protected by get_current_user().
+
+  [ ] Add one admin-only route (GET /api/v1/admin/users) protected by require_admin().
+
+
+
+STEP B: Run the Two-Laptop Tests & Collect Screenshots (Phase 1 Evidence)
+
+  [ ] Put both laptops on the same hotspot/Wi-Fi and forward WSL ports 9000 & 8000.
+
+  [ ] Run Socket Tests 1 to 4 on port 9000 and capture ss -tnp output.
+
+  [ ] Call /api/v1/whoami from your laptop (local) and partner's laptop (remote).
+
+  [ ] Prove partner's laptop gets "Connection refused" on port 5432 (PostgreSQL).
+
+  [ ] Run curl -v tests for register (201), login (Set-Cookie flags + decoded JWT),
+
+      /auth/me (200 vs 401), /records (encrypted in DB vs decrypted in API),
+
+      admin route (403 for user), and /health (true -> stop DB -> false).
+
+  [ ] Write simple, clear answers to Report Questions Q1 to Q5.
+
+
+
+STEP C: Phase 2 & Phase 3 (Later)
+
+  [ ] Phase 2: Generate a simple Vue 3 app (Login page, Records form/list) that
+
+      uses fetch(..., { credentials: "include" }), then put Nginx in front.
+
+  [ ] Phase 3: Enable HTTPS (COOKIE_SECURE=true), UFW firewall, rate limiting,
+
+      and wrap Nginx + FastAPI + PostgreSQL in Docker Compose.

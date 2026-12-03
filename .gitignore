@@ -222,13 +222,23 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Environment & test files
+cat << 'EOF' > .gitignore
+# Environment & secrets
 .env
 .env.*
+!.env.example
+_env
+
+# Test artifacts & editor
 cookies.txt
+.vscode/
+
+# Python
+venv/
+__pycache__/
+*.py[cod]
 
 # Phase 2 Vue / Node frontend
 node_modules/
 dist/
-
-.vscode/
+EOF
