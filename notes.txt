@@ -82,7 +82,7 @@ RULE OF SIMPLICITY:
 
 
 
-3. WHAT IS ALREADY DONE (MEMBER A)
+3. WHAT IS ALREADY DONE 
 
 --------------------------------------------------------------------------------
 
