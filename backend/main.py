@@ -9,22 +9,26 @@ HOW IT WORKS:
 4. It catches validation errors (422 -> 400), HTTP/404 errors (401/403/404), and
    server crashes (500) so every response uses the exact same JSON format:
    {"success": true/false, "data": ..., "error": ...}
-5. It provides GET /api/v1/whoami to tell if the client is "local" or "remote".
+5. It provides /api/v1/health, /api/v1/whoami, /api/v1/auth/*, /api/v1/records,
+   and /api/v1/admin/users.
 """
 
 import os
+import socket
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from auth import router as auth_router, seed_admin_from_env
-from database import Base, SessionLocal, engine
-import models  # noqa: F401 - registers User table before create_all
+from database import Base, SessionLocal, engine, get_db
+from models import Record, User  # noqa: F401 - registers User & Record tables before create_all
+from records import router as records_router
 
 env_path = Path(__file__).resolve().parent / ".env"
 load_dotenv(dotenv_path=env_path)
@@ -112,6 +116,29 @@ def clean_ip(raw_ip: str) -> str:
 
 
 app.include_router(auth_router)
+app.include_router(records_router)
+
+
+@app.get("/api/v1/health")
+def health_check(db: Session = Depends(get_db)):
+    hostname = socket.gethostname()
+    db_connected = False
+
+    try:
+        db.query(User).first()
+        db_connected = True
+    except Exception:
+        db_connected = False
+
+    return {
+        "success": db_connected,
+        "data": {
+            "hostname": hostname,
+            "server_ip": SERVER_IP,
+            "database": db_connected,
+        },
+        "error": None if db_connected else "database unreachable",
+    }
 
 
 @app.get("/api/v1/whoami")
