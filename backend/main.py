@@ -3,39 +3,40 @@ WHAT THIS FILE DOES:
 This is the main entry point of our FastAPI backend server (run on port 8000).
 
 HOW IT WORKS:
-1. It loads SERVER_IP from backend/.env and stops if it is missing.
+1. It loads APP_NAME and SERVER_IP from backend/.env and stops if SERVER_IP is missing.
 2. On startup, it creates all PostgreSQL tables and seeds the first admin account.
-3. It sets up CORS so our Phase 2 Vue frontend can send cookies to FastAPI.
-4. It converts validation errors (422 -> 400), HTTP errors (401/403/404), and
-   server crashes (500) into one consistent JSON format:
-   {"success": false, "data": null, "error": "..."}
+3. It sets up CORS so our Phase 2 Vue frontend (port 5173) can send cookies.
+4. It catches validation errors (422 -> 400), HTTP/404 errors (401/403/404), and
+   server crashes (500) so every response uses the exact same JSON format:
+   {"success": true/false, "data": ..., "error": ...}
 5. It provides GET /api/v1/whoami to tell if the client is "local" or "remote".
 """
 
 import os
-import socket
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from auth import router as auth_router, seed_admin_from_env
 from database import Base, SessionLocal, engine
-import models  # noqa: F401 - loads database table classes before create_all
+import models  # noqa: F401 - registers User table before create_all
 
 env_path = Path(__file__).resolve().parent / ".env"
 load_dotenv(dotenv_path=env_path)
 
+APP_NAME = os.getenv("APP_NAME", "CN Project API").strip()
 SERVER_IP = os.getenv("SERVER_IP", "").strip()
 if SERVER_IP == "":
     raise RuntimeError("Missing SERVER_IP in backend/.env")
 
-app = FastAPI(title="LANDrop CN Project API", version="1.0.0")
+app = FastAPI(title=APP_NAME, version="1.0.0")
 
-# Allow Phase 2 Vue frontend (port 5173) to talk to FastAPI with cookies
+# Allow Phase 2 Vue frontend (port 5173) to send HttpOnly cookies
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -49,7 +50,6 @@ app.add_middleware(
 )
 
 
-# Turn FastAPI's default 422 input errors into 400 with our standard JSON envelope
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, exc: RequestValidationError):
     error_message = "invalid input"
@@ -70,8 +70,8 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     )
 
 
-@app.exception_handler(HTTPException)
-async def http_error_handler(request: Request, exc: HTTPException):
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request: Request, exc: StarletteHTTPException):
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -106,38 +106,9 @@ def startup_tasks():
 
 def clean_ip(raw_ip: str) -> str:
     ip = raw_ip.strip()
-    if "%" in ip:
-        ip = ip.split("%")[0]
     if ip.startswith("::ffff:"):
         ip = ip[7:]
     return ip
-
-
-def get_all_server_ips() -> list:
-    my_ips = ["127.0.0.1", "::1", clean_ip(SERVER_IP)]
-
-    # Loop through all IP addresses assigned to this laptop's hostname
-    try:
-        host_entries = socket.getaddrinfo(socket.gethostname(), None)
-        for entry in host_entries:
-            ip = clean_ip(entry[4][0])
-            if ip not in my_ips:
-                my_ips.append(ip)
-    except OSError:
-        pass
-
-    # Also grab the active network card's IP using getsockname()
-    try:
-        temp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        temp_sock.connect(("8.8.8.8", 80))
-        lan_ip = clean_ip(temp_sock.getsockname()[0])
-        temp_sock.close()
-        if lan_ip not in my_ips:
-            my_ips.append(lan_ip)
-    except OSError:
-        pass
-
-    return my_ips
 
 
 app.include_router(auth_router)
@@ -145,30 +116,16 @@ app.include_router(auth_router)
 
 @app.get("/api/v1/whoami")
 def whoami(request: Request):
-    direct_ip = clean_ip(request.client.host) if request.client else "unknown"
-    client_ip = direct_ip
-
-    # Behind Nginx in Phase 2, Nginx connects from 127.0.0.1 or ::1 and puts
-    # the real user's IP inside X-Forwarded-For or X-Real-IP.
-    if direct_ip in ("127.0.0.1", "::1"):
-        forwarded_for = request.headers.get("x-forwarded-for", "").strip()
-        real_ip = request.headers.get("x-real-ip", "").strip()
-        if forwarded_for != "":
-            client_ip = clean_ip(forwarded_for.split(",")[0])
-        elif real_ip != "":
-            client_ip = clean_ip(real_ip)
-
-    if client_ip in get_all_server_ips():
-        origin_status = "local"
-    else:
-        origin_status = "remote"
+    client_ip = clean_ip(request.client.host) if request.client else "unknown"
+    server_ip = clean_ip(request.scope["server"][0])
+    is_local = client_ip in ("127.0.0.1", "::1", server_ip)
 
     return {
         "success": True,
         "data": {
             "client_ip": client_ip,
             "server_ip": SERVER_IP,
-            "status": origin_status,
+            "status": "local" if is_local else "remote",
         },
         "error": None,
     }
