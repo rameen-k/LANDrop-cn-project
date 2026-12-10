@@ -1,19 +1,9 @@
-# Environment & secrets
 .env
-.env.*
-!.env.example
-_env
-
-# Uploaded files & test artifacts
-backend/uploads/
-cookies.txt
-.vscode/
-
-# Python
+backend/.env
+frontend/.env
 venv/
 __pycache__/
-*.py[cod]
-
-# Phase 2 Vue / Node frontend
-node_modules/
-dist/
+*.pyc
+frontend/node_modules/
+frontend/dist/
+.DS_Store

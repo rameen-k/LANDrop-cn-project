@@ -143,7 +143,7 @@ def health_check(db: Session = Depends(get_db)):
     }
 
 
-@app.get("/api/v1/whoami")
+@app.get("/api/v1/whoami_old")
 def whoami(request: Request):
     client_ip = clean_ip(request.client.host) if request.client else "unknown"
     server_ip = clean_ip(request.scope["server"][0])
@@ -155,6 +155,26 @@ def whoami(request: Request):
             "client_ip": client_ip,
             "server_ip": SERVER_IP,
             "status": "local" if is_local else "remote",
+        },
+        "error": None,
+    }
+
+from fastapi import Request as _WhoamiReq
+
+@app.get("/api/v1/whoami")
+def whoami_proxy_check(request: _WhoamiReq):
+    client_ip = request.client.host if request.client else None
+    x_real_ip = request.headers.get("x-real-ip")
+    x_forwarded_for = request.headers.get("x-forwarded-for")
+    print(f"WHOAMI | client={client_ip} | X-Real-IP={x_real_ip} | X-Forwarded-For={x_forwarded_for}", flush=True)
+    return {
+        "success": True,
+        "data": {
+            "client_ip": client_ip,
+            "server_ip": "192.168.18.20",
+            "x_real_ip": x_real_ip,
+            "x_forwarded_for": x_forwarded_for,
+            "status": "remote",
         },
         "error": None,
     }
