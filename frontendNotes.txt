@@ -1,0 +1,189 @@
+================================================================================
+CN PROJECT 01 - PHASE 2: FRONTEND, INTEGRATION & TWO-VM DEPLOYMENT
+================================================================================
+Roll Number    : bsai25018
+Lab Subnet     : 192.168.18.0/24 (Subnet Mask: 255.255.255.0)
+Transport Mode : Plain HTTP (Port 80) over Private Host-Only Network
+================================================================================
+
+
+1. PROJECT GOAL & OVERVIEW
+--------------------------------------------------------------------------------
+The goal of Phase 2 was to build a Vue 3 frontend, connect it to a FastAPI and
+PostgreSQL backend, and deploy the full multi-tier web application across two
+isolated Ubuntu Server virtual machines communicating strictly over a private
+Host-Only subnet (192.168.18.0/24, derived from roll number bsai25018).
+
+Instead of exposing the backend API or database directly to end users, all
+browser traffic enters through a single entry point on VM1 (Nginx reverse proxy)
+and is forwarded internally across the private network to VM2 (FastAPI +
+PostgreSQL).
+
+
+2. SOFTWARE STACK & VERSIONS INSTALLED
+--------------------------------------------------------------------------------
+[Host Machine - Windows + WSL2 Ubuntu]
+- Hypervisor       : VMware Workstation
+- Local Dev Env    : Visual Studio Code with WSL2 (Ubuntu)
+- Node.js / Vite   : Used to compile the Vue 3 production bundle (npm run build)
+- CLI & Transfer   : OpenSSH (ssh, scp), curl, Git
+
+[VM1 - Web & Reverse Proxy Tier: bsai25018-web]
+- Operating System : Ubuntu Server 24.04 LTS (headless, no GUI)
+- Web Server       : Nginx 1.28.3 (Ubuntu) listening on 0.0.0.0:80
+- Frontend Stack   : Vue 3, Vite, vue-router, plain fetch API, custom theme.css
+- Static Build Dir : /var/www/app
+- Nginx Config     : /etc/nginx/sites-available/lab
+
+[VM2 - Application & Database Tier: bsai25018-api]
+- Operating System : Ubuntu Server 24.04 LTS (headless, no GUI)
+- Runtime          : Python 3.12 (isolated virtual environment in ./venv)
+- Web Framework    : FastAPI
+- WSGI/ASGI Server : Gunicorn with Uvicorn workers (uvicorn.workers.UvicornWorker)
+                     bound specifically to 192.168.18.20:8000 (2 workers)
+- Security & Auth  : PyJWT (HttpOnly session cookies), bcrypt (password hashing),
+                     cryptography.fernet (symmetric encryption for phone records),
+                     python-dotenv
+- ORM & DB Driver  : SQLAlchemy ORM, psycopg2-binary
+- Database         : PostgreSQL 16 (database: cndb), bound to 127.0.0.1:5432
+- Process Manager  : systemd service (/etc/systemd/system/cn-api.service)
+
+
+3. NETWORK ARCHITECTURE & ADDRESSING TABLE
+--------------------------------------------------------------------------------
+Each virtual machine is configured with two network interfaces:
+1) ens33 (NAT Adapter): Temporary internet access used strictly for installing
+   Ubuntu packages (apt install nginx, python3, postgresql, etc.).
+2) ens34 (Host-Only Adapter - VMnet1): Private lab network (192.168.18.0/24)
+   with static IPs, hypervisor DHCP disabled, and no default gateway.
+
+Subnet Math for 192.168.18.0/24:
+- Network Address   : 192.168.18.0
+- Broadcast Address : 192.168.18.255
+- Usable Host Range : 192.168.18.1 - 192.168.18.254 (254 usable hosts)
+
+Addressing Table:
++---------------+------------------+----------------+-------------------+---------------------------+
+| Hostname      | Lab IP / Mask    | Gateway        | ens34 MAC Address | Role                      |
++---------------+------------------+----------------+-------------------+---------------------------+
+| Host Laptop   | 192.168.18.1/24  | none (on-link) | 00:50:56:c0:00:01 | Client browser & curl     |
+| bsai25018-web | 192.168.18.10/24 | none (on-link) | 00:0c:29:a8:71:e3 | VM1: Nginx + Vue frontend |
+| bsai25018-api | 192.168.18.20/24 | none (on-link) | 00:0c:29:a0:09:d8 | VM2: Gunicorn + Postgres  |
++---------------+------------------+----------------+-------------------+---------------------------+
+
+Local Name Resolution (/etc/hosts on VM1):
+- 192.168.18.10   web.lab.local bsai25018-web
+- 192.168.18.20   api.lab.local bsai25018-api
+
+
+4. WHY THERE ARE TWO SEPARATE SERVERS ("WEB" AND "API")
+--------------------------------------------------------------------------------
+Splitting the application into two dedicated machines—bsai25018-web (frontend/
+proxy) and bsai25018-api (backend/database)—implements a standard multi-tier
+production architecture:
+
+1) Security & Attack Surface Reduction:
+   The browser only ever communicates with VM1 (192.168.18.10:80). VM2 holds the
+   application business logic, JWT signing secret, Fernet encryption key, and
+   PostgreSQL database. Clients never connect directly to VM2, and PostgreSQL is
+   locked further to loopback (127.0.0.1:5432) so only FastAPI on VM2 can query
+   it.
+
+2) Separation of Concerns:
+   - VM1 (web) is optimized for serving static HTML, CSS, and JavaScript assets
+     rapidly via Nginx and routing API requests.
+   - VM2 (api) is dedicated to Python request processing, authentication,
+     cryptographic operations, and database transactions.
+
+3) Independent Scaling & Zero Frontend Changes:
+   Because the Vue frontend calls relative paths (/api/v1/...), Nginx handles
+   forwarding to http://api.lab.local:8000. We can change backend ports, add
+   more Gunicorn workers, or enable HTTPS/TLS on Nginx in Phase 3 without ever
+   rewriting frontend code.
+
+
+5. HOW EVERYTHING CONNECTS (END-TO-END DATA FLOW)
+--------------------------------------------------------------------------------
+When a user opens http://192.168.18.10 in Chrome, logs in, and saves a contact
+record, data travels across two separate TCP connections:
+
+Step 1 - Loading the Frontend (Browser -> VM1):
+- Chrome sends an HTTP GET request to 192.168.18.10:80.
+- Nginx serves the compiled Vue 3 files from /var/www/app (using try_files
+  $uri /index.html so client-side vue-router paths like /login and /records
+  work cleanly on browser refresh).
+
+Step 2 - Submitting an API Request (Browser -> VM1 Nginx):
+- When the user submits a record, Vue sends a relative fetch() request to
+  POST /api/v1/records along with the HttpOnly authentication cookie.
+- Chrome opens TCP Connection 1 (source IP 192.168.18.1 -> 192.168.18.10:80).
+
+Step 3 - Reverse Proxying Across the Private Subnet (VM1 Nginx -> VM2 Gunicorn):
+- Nginx matches the "location /api/" rule in /etc/nginx/sites-available/lab.
+- Nginx resolves api.lab.local via /etc/hosts to 192.168.18.20 and opens a
+  brand-new TCP Connection 2 (source IP 192.168.18.10 -> 192.168.18.20:8000).
+- Before forwarding, Nginx injects the original client IP into HTTP headers:
+  X-Real-IP: 192.168.18.1 and X-Forwarded-For: 192.168.18.1.
+
+Step 4 - Encryption & Database Storage (VM2 FastAPI -> PostgreSQL):
+- Gunicorn/Uvicorn on 192.168.18.20:8000 receives the request, validates the
+  JWT session cookie, encrypts the phone number into ciphertext using Fernet,
+  and writes the record to PostgreSQL over localhost TCP (127.0.0.1:5432).
+
+Step 5 - Response Back to Browser:
+- When fetching stored records, FastAPI reads the encrypted rows from PostgreSQL,
+  decrypts the phone numbers in memory, and returns JSON over TCP Connection 2
+  to Nginx, which relays it over TCP Connection 1 to render in Chrome.
+
+
+6. DETAILED SUMMARY OF IMPLEMENTATION STEPS COMPLETED
+--------------------------------------------------------------------------------
+1) Frontend Build & UI Polish:
+   - Built Vue 3 pages for Register, Login, Change Password, and Dashboard
+     (3-field record creation form + live records table + delete action).
+   - Configured relative API calls (/api/v1/auth/me, /login, /register,
+     /records, /health, /whoami) so no CORS configuration is required.
+   - Created a minimalist sage-and-sand stylesheet (frontend/src/theme.css),
+     imported it in src/main.js, and compiled the production build with
+     "npm run build".
+
+2) VM1 Provisioning (bsai25018-web):
+   - Set hostname to bsai25018-web and disabled cloud-init network overrides.
+   - Configured Netplan (/etc/netplan/01-netcfg.yaml) with static IP
+     192.168.18.10/24 on ens34 (no gateway) and DHCP on ens33.
+   - Added /etc/hosts mappings for web.lab.local and api.lab.local.
+   - Installed Nginx 1.28.3, copied compiled frontend assets to /var/www/app,
+     and enabled /etc/nginx/sites-available/lab as the default server.
+
+3) VM2 Provisioning (bsai25018-api):
+   - Set hostname to bsai25018-api and configured Netplan with static IP
+     192.168.18.20/24 on ens34 (no gateway) and DHCP on ens33.
+   - Configured PostgreSQL 16 (cndb) to listen exclusively on 127.0.0.1:5432
+     with scram-sha-256 authentication.
+   - Installed Gunicorn inside the Python virtual environment and configured
+     /etc/systemd/system/cn-api.service to run 2 Uvicorn workers bound to
+     192.168.18.20:8000 with access logging enabled and Restart=always.
+   - Added /api/v1/whoami to inspect proxied TCP client IPs vs. X-Real-IP.
+
+4) Verification & Testing Completed:
+   - Verified bidirectional ICMP ping and ARP neighbor tables between
+     192.168.18.10 and 192.168.18.20 (0% packet loss).
+   - Verified socket bindings via "sudo ss -tulnp": Nginx on 0.0.0.0:80 (VM1),
+     Gunicorn on 192.168.18.20:8000 (VM2), and PostgreSQL on 127.0.0.1:5432 (VM2).
+   - Verified end-to-end user registration, login, encrypted record creation,
+     and persistence across page refreshes in Chrome at http://192.168.18.10.
+   - Verified proxy header forwarding via /api/v1/whoami and journalctl logs
+     (confirming backend sees TCP client 192.168.18.10 and X-Real-IP 192.168.18.1).
+   - Verified automatic service recovery across VM reboots via /api/v1/health.
+
+
+7. WHAT WAS ACHIEVED
+--------------------------------------------------------------------------------
+- Full two-VM network segmentation with zero direct public exposure of the
+  backend API or PostgreSQL database.
+- Seamless same-origin frontend-to-backend integration without CORS issues.
+- Encryption-at-rest for sensitive phone numbers using Fernet symmetric keys.
+- Production-grade service persistence via systemd so Nginx, Gunicorn, and
+  PostgreSQL start automatically on boot without manual intervention.
+- Clean Git repository hygiene with .env secrets excluded via .gitignore.
+================================================================================
