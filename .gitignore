@@ -10,3 +10,6 @@ frontend/dist/
 cookies.txt
 .vscode/
 **/.vscode/
+web.crt
+*.key
+*.pem
